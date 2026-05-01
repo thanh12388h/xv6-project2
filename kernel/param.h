@@ -1,5 +1,5 @@
 #ifdef LAB_FS
-#define NPROC        10  // maximum number of processes
+#define NPROC        64  // maximum number of processes
 #else
 #define NPROC        64  // maximum number of processes (speedsup bigfile)
 #endif
@@ -10,7 +10,7 @@
 #define NDEV         10  // maximum major device number
 #define ROOTDEV       1  // device number of file system root disk
 #define MAXARG       32  // max exec arguments
-#define MAXOPBLOCKS  10  // max # of blocks any FS op writes
+#define MAXOPBLOCKS  16  // max # of blocks any FS op writes
 #define LOGSIZE      (MAXOPBLOCKS*3)  // max data blocks in on-disk log
 #define NBUF         (MAXOPBLOCKS*3)  // size of disk block cache
 #ifdef LAB_FS

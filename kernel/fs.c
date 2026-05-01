@@ -382,31 +382,52 @@ iunlockput(struct inode *ip)
 static uint
 bmap(struct inode *ip, uint bn)
 {
+  // bn: the physical block number = [0, size - 1],
+  // size = the maximum of number blocks of FS. 
+
   uint addr, *a;
   struct buf *bp;
 
+  // 1. handle the direct blocks
   if(bn < NDIRECT){
-    if((addr = ip->addrs[bn]) == 0){
+    // get the physical block address of n'th block (bn)
+    addr = ip->addrs[bn];
+
+    // if there is no such block, bmap allocates one
+    if(addr == 0){
       addr = balloc(ip->dev);
       if(addr == 0)
         return 0;
       ip->addrs[bn] = addr;
     }
+
+    // return the physical block address of n'th block (bn)
     return addr;
   }
   bn -= NDIRECT;
 
+  // 2. handle the single indirect block 
   if(bn < NINDIRECT){
-    // Load indirect block, allocating if necessary.
-    if((addr = ip->addrs[NDIRECT]) == 0){
+    // get the physical block address of the single indirect block
+    addr = ip->addrs[NDIRECT];
+
+    // if there is no such block, bmap allocates one
+    if(addr == 0){
       addr = balloc(ip->dev);
       if(addr == 0)
         return 0;
       ip->addrs[NDIRECT] = addr;
     }
+
+    // access the single indirect block
     bp = bread(ip->dev, addr);
     a = (uint*)bp->data;
-    if((addr = a[bn]) == 0){
+
+    // get the physical block address of the data block
+    addr = a[bn];
+
+    // if there is no such block, bmap allocates one
+    if(addr == 0){
       addr = balloc(ip->dev);
       if(addr){
         a[bn] = addr;
@@ -414,6 +435,62 @@ bmap(struct inode *ip, uint bn)
       }
     }
     brelse(bp);
+
+    // return the physical block address of n'th block (bn)
+    return addr;
+  }
+
+  // 3. handle the double indirect 
+  bn -= NINDIRECT;
+  if(bn < NDOUBLE_INDIRECT){
+    // get the physical block address of the double indirect block
+    addr = ip->addrs[NDIRECT + 1];
+    if(addr == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0)
+        return 0;
+      ip->addrs[NDIRECT + 1] = addr;
+    }
+    bp = bread(ip->dev, addr); // remember: brelse
+    a = (uint*)bp->data;
+
+    // index into single-indirect 
+    uint singly_idx = bn / NINDIRECT;
+
+    // get the physical block address of the single indirect block
+    addr = a[singly_idx];
+    if(addr == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0){
+        brelse(bp);
+        return 0;
+      }
+      a[singly_idx] = addr;
+      log_write(bp);
+    }
+    brelse(bp);
+
+    // access the single indirect block 
+    bp = bread(ip->dev, addr); // remember: brelse
+    a = (uint*)bp->data;
+
+    // index into the data block 
+    uint data_idx = bn % NINDIRECT;
+
+    // get the physical block address of the data block
+    addr = a[data_idx];
+    if(addr == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0){
+        brelse(bp);
+        return 0;
+      }
+      a[data_idx] = addr;
+      log_write(bp);
+    }
+    brelse(bp);
+
+    // return the physical block address of n'th block (bn)
     return addr;
   }
 
@@ -429,6 +506,7 @@ itrunc(struct inode *ip)
   struct buf *bp;
   uint *a;
 
+  // free data block 
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
       bfree(ip->dev, ip->addrs[i]);
@@ -436,16 +514,40 @@ itrunc(struct inode *ip)
     }
   }
 
+  // free single indirect block 
   if(ip->addrs[NDIRECT]){
     bp = bread(ip->dev, ip->addrs[NDIRECT]);
     a = (uint*)bp->data;
     for(j = 0; j < NINDIRECT; j++){
       if(a[j])
-        bfree(ip->dev, a[j]);
+        bfree(ip->dev, a[j]); // free the data blocks
     }
     brelse(bp);
-    bfree(ip->dev, ip->addrs[NDIRECT]);
+    bfree(ip->dev, ip->addrs[NDIRECT]); // free the single indirect block 
     ip->addrs[NDIRECT] = 0;
+  }
+
+  // free double indirect block
+  struct buf *bp2;
+  uint* a2;
+  if(ip->addrs[NDIRECT + 1]){
+    bp = bread(ip->dev, ip->addrs[NDIRECT + 1]); // remember: brelse
+    a = (uint*)bp->data;
+    for(int i = 0; i < NINDIRECT; i ++){
+      if(a[i]){
+        bp2 = bread(ip->dev, a[i]); // remmeber: brelse
+        a2 = (uint*)bp2->data;
+        for(int j = 0; j < NINDIRECT; j ++){
+          if(a2[j])
+            bfree(ip->dev, a2[j]); // free the data blocks
+        }
+        brelse(bp2); 
+        bfree(ip->dev, a[i]); // free the single indirect blocks
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT + 1]); // free the double indirect block 
+    ip->addrs[NDIRECT + 1] = 0;
   }
 
   ip->size = 0;
